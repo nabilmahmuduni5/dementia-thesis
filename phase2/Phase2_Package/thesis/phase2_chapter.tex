@@ -1,0 +1,221 @@
+% =====================================================================
+%  Phase 2 chapter: CSPA-ZSL  (drop into your thesis as a new chapter
+%  or as Section 4.5 "Proposed Zero-Shot Framework")
+%  Needs in preamble:  \usepackage{amsmath,amssymb,booktabs,algorithm,algpseudocode}
+%  Add phase2_refs.bib to your bibliography:  \bibliography{yourrefs,phase2_refs}
+%  Every  \textbf{XX}  is a placeholder -> replace with your REAL numbers
+%  from phase2_mri_outputs/*.csv  (never the DEMO numbers).
+% =====================================================================
+
+\chapter{Zero-Shot Recognition of bvFTD: CSPA-ZSL}
+\label{ch:cspa}
+
+\section{Motivation}
+Supervised dementia classifiers need many labelled patients for every class. For behavioural-variant
+frontotemporal dementia (bvFTD) such data are scarce: the OASIS-3 cohort used in Chapter~4 contains only
+three patients with a frontotemporal diagnosis, and the ADReSSo speech corpus contains none. Clinicians,
+however, can describe bvFTD precisely through published diagnostic criteria \cite{rascovsky2011}. We
+therefore pose bvFTD recognition as a \emph{zero-shot learning} (ZSL) problem: a model is trained only on
+cognitively normal (CN) and Alzheimer's disease (AD) patients and recognises bvFTD from its
+clinical description alone. We call the method \textbf{Clinical Semantic Prototype Alignment Zero-Shot
+Learning (CSPA-ZSL)}.
+
+\section{Correction of the Phase-1 evaluation protocol}
+\label{sec:leak}
+Before Phase 2 we corrected two problems in the Phase-1 MRI protocol. (i)~\emph{Label leakage}: the
+four severity classes are MMSE ranges, yet MMSE and CDR were model inputs; a random forest trained on
+the same inputs reaches 100\% accuracy, while after removing MMSE and CDR and splitting by patient its
+macro-F1 is \textbf{0.33}. (ii)~\emph{Patient leakage}: the 2{,}011 OASIS-3 rows come from 1{,}026 patients,
+and the random row split placed 212 patients in both training and test sets. In Phase 2 every split is
+patient-level, one baseline scan is used per patient, and MMSE/CDR are never inputs; CDR is used only to
+clean diagnostic labels.
+
+\section{Problem formulation}
+Let $\mathcal{Y}^s=\{\text{CN},\text{AD}\}$ be the seen classes and $\mathcal{Y}^u=\{\text{bvFTD}\}$ the
+unseen class, $\mathcal{Y}^s\cap\mathcal{Y}^u=\emptyset$. The training set
+$\mathcal{D}^{tr}=\{(\mathbf{x}_i,y_i,\mathbf{a}_i)\}_{i=1}^{N}$ contains only $y_i\in\mathcal{Y}^s$, where
+$\mathbf{x}_i\in\mathbb{R}^d$ is the MRI (or speech) embedding and $\mathbf{a}_i\in[0,1]^K$ is a partially observed
+vector of $K=13$ clinical attributes. Every class $c\in\mathcal{Y}^s\cup\mathcal{Y}^u$ has a semantic prototype
+$\mathbf{P}_c\in[0,1]^K$. The goal is a classifier
+$f:\mathbb{R}^d\rightarrow\mathcal{Y}^s\cup\mathcal{Y}^u$ (generalised ZSL, GZSL \cite{xian2019}) learned without
+any sample of $\mathcal{Y}^u$.
+
+\section{Clinical semantic attribute matrix}
+The attribute space has eight clinical attributes (memory impairment, executive dysfunction, language
+impairment, visuospatial impairment, apathy, disinhibition, personality/social change, psychosis) and
+five neuroanatomical attributes (hippocampal/MTL, frontal, anterior temporal, insula/anterior cingulate and
+parietal atrophy). Prototype values (Table~\ref{tab:attr}) are the approximate probability that a patient of the
+class shows the attribute, derived from the NIA-AA criteria for AD \cite{mckhann2011}, the international bvFTD
+criteria \cite{rascovsky2011}, imaging studies of bvFTD \cite{seeley2008}, and the prevalence of psychosis and
+apathy in AD \cite{ropacki2005,zhao2016} and of psychosis in FTD (34\% in \cite{devenney2017}). The psychosis attribute links the model to the psychosis--FTD question of this thesis.
+
+\begin{table}[h]\centering\small
+\caption{Clinical semantic attribute matrix $\mathbf{P}$ (literature-informed priors).}\label{tab:attr}
+\begin{tabular}{lccc}\toprule
+Attribute & CN & AD & bvFTD\\\midrule
+Memory impairment & 0.05 & 0.95 & 0.35\\
+Executive dysfunction & 0.05 & 0.60 & 0.85\\
+Language impairment & 0.05 & 0.50 & 0.35\\
+Visuospatial impairment & 0.05 & 0.45 & 0.10\\
+Apathy & 0.05 & 0.50 & 0.85\\
+Disinhibition & 0.05 & 0.15 & 0.85\\
+Personality / social change & 0.05 & 0.30 & 0.90\\
+Psychosis & 0.02 & 0.30 & 0.25\\
+Hippocampal / MTL atrophy & 0.07 & 0.85 & 0.40\\
+Frontal atrophy & 0.07 & 0.30 & 0.85\\
+Anterior temporal atrophy & 0.07 & 0.50 & 0.70\\
+Insula / ACC atrophy & 0.07 & 0.25 & 0.80\\
+Parietal atrophy & 0.07 & 0.65 & 0.15\\\bottomrule
+\end{tabular}\end{table}
+
+\paragraph{Instance-level attributes.} For seen-class OASIS-3 patients, the clinical attributes are taken
+from the UDS B9 clinician-judgement form (and NPI-Q where B9 is missing); unknown entries are masked.
+
+\section{Site harmonisation with W-scores}
+Seen classes come from OASIS-3 and the unseen class from NIFD, so a naive model could learn ``NIFD scanner
+$=$ bvFTD''. Regional volumes are extracted with the same tool (FastSurfer \cite{henschel2020}) for both sites
+and converted into site-specific W-scores \cite{lajoie2012}. For site $s$ and region $r$, a linear model is
+fitted on reference controls $\mathcal{R}_s$ only:
+\begin{equation}
+v_{ir}=\beta^{s}_{0r}+\beta^{s}_{1r}\,\mathrm{age}_i+\beta^{s}_{2r}\,\mathrm{sex}_i+\beta^{s}_{3r}\,\mathrm{ICV}_i+\varepsilon,
+\qquad
+w_{ir}=\frac{v_{ir}-\hat v_{ir}}{\hat\sigma^{s}_{r}} ,
+\end{equation}
+where $\hat\sigma^{s}_{r}$ is the residual standard deviation on $\mathcal{R}_s$. $\mathcal{R}_{\text{OASIS}}$ is
+the training-set CN; $\mathcal{R}_{\text{NIFD}}$ is a random half of NIFD controls that is never used for testing.
+
+\section{Hybrid semantic space and projection network}
+A projection network $g_\theta$ maps the embedding to the clinical attributes:
+\begin{equation}
+g_\theta(\mathbf{x})=\sigma\!\Big(\mathbf{W}_3\,\phi\big(\mathbf{W}_2\,\phi(\mathbf{W}_1\mathbf{x})\big)+\mathbf{W}_{s}\mathbf{x}\Big),
+\qquad \phi(\cdot)=\mathrm{Dropout}(\mathrm{GELU}(\mathrm{LN}(\cdot))),
+\end{equation}
+with hidden sizes 128 and 64 and a linear skip path $\mathbf{W}_s$. The five neuroanatomical attributes
+are \emph{measured} instead of learned:
+\begin{equation}
+m_k(\mathbf{x})=\sigma\!\left(\frac{t-\bar w_{\mathcal{G}_k}}{\kappa}\right),\qquad
+\bar w_{\mathcal{G}_k}=\frac{1}{|\mathcal{G}_k|}\sum_{r\in\mathcal{G}_k}w_{r},
+\end{equation}
+where $\mathcal{G}_k$ is the region group of attribute $k$, $t=-1.5$ and $\kappa=0.5$. The attribute vector is
+$\hat{\mathbf{a}}=[g_\theta(\mathbf{x})_{\text{clin}};\,\mathbf{m}(\mathbf{x})]$. This design is essential: since CN and AD
+patients rarely show frontal or insular atrophy, a network trained only on them learns to output a constant for
+these attributes and cannot recognise bvFTD (Section~\ref{sec:abl}).
+
+\section{Custom loss function}
+The compatibility between a patient and class $c$ is
+$s_c(\mathbf{x})=-\lVert\hat{\mathbf{a}}-\mathbf{P}_c\rVert_2^2/(K\tau)$ with $\tau=0.5$.
+\begin{align}
+\mathcal{L}_{attr}&=\frac{1}{K}\sum_{k}\mathrm{BCE}\big(\hat a_k,\;\tilde a_{k}\big),\quad
+\tilde a_k=\begin{cases}a_{ik}&\text{if observed}\\P_{y_i k}&\text{otherwise}\end{cases}\\
+\mathcal{L}_{align}&=-\log\frac{\exp s_{y_i}(\mathbf{x}_i)}{\sum_{c\in\mathcal{C}}\exp s_c(\mathbf{x}_i)}\\
+\mathcal{L}_{rank}&=\sum_{c\in\mathcal{C}\setminus\{y_i\}}\max\!\Big(0,\;\Delta(y_i,c)+s_c(\mathbf{x}_i)-s_{y_i}(\mathbf{x}_i)\Big),\quad
+\Delta(y,c)=m\,\frac{\lVert\mathbf{P}_y-\mathbf{P}_c\rVert_2^2}{K\tau}\\
+\mathcal{L}&=\lambda_1\mathcal{L}_{attr}+\lambda_2\mathcal{L}_{align}+\lambda_3\mathcal{L}_{rank}
+\end{align}
+$\mathcal{C}=\mathcal{Y}^s\cup\mathcal{Y}^u$: unseen prototypes are used as negatives (their attributes are
+known; no unseen patient is used). The semantic margin $\Delta$ forces clinically more different classes to be
+separated more. Each sample is weighted by inverse class frequency. We use $\lambda_1=\lambda_2=\lambda_3=1$, $m=1$.
+
+\section{Calibration and zero-shot inference}
+GZSL models are biased towards seen classes. Following calibrated stacking \cite{chao2016} the unseen score is
+increased by $\gamma$, chosen \emph{using seen validation patients only}: $\gamma$ is the 5th percentile of
+$\max_{c\in\mathcal{Y}^s}s_c-\max_{c\in\mathcal{Y}^u}s_c$, so that at most 5\% of seen patients are flagged as
+unseen. The prediction is
+\begin{equation}
+\hat y=\arg\max_{c\in\mathcal{Y}^s\cup\mathcal{Y}^u}\;\big(s_c(\mathbf{x})+\gamma\,\mathbb{1}[c\in\mathcal{Y}^u]\big).
+\end{equation}
+
+\begin{algorithm}[h]
+\caption{CSPA-ZSL training and zero-shot inference}\label{alg:cspa}
+\begin{algorithmic}[1]
+\Require seen data $\{(\mathbf{x}_i,y_i,\mathbf{a}_i)\}$, prototypes $\mathbf{P}$, region groups $\{\mathcal{G}_k\}$
+\State Compute site-specific W-scores using reference controls only
+\State Initialise $g_\theta$; split seen patients into train / validation (patient level)
+\For{epoch $=1$ \textbf{to} $E$}
+  \For{each mini-batch $\mathcal{B}$}
+    \State $\hat{\mathbf{a}}\gets[g_\theta(\mathbf{x})_{\text{clin}};\mathbf{m}(\mathbf{x})]$; \; $s_c\gets-\lVert\hat{\mathbf{a}}-\mathbf{P}_c\rVert^2/(K\tau)$
+    \State $\mathcal{L}\gets\lambda_1\mathcal{L}_{attr}+\lambda_2\mathcal{L}_{align}+\lambda_3\mathcal{L}_{rank}$; update $\theta$ with AdamW
+  \EndFor
+  \State stop early if validation loss has not improved for 30 epochs
+\EndFor
+\State $\gamma\gets$ 5th percentile of seen-vs-unseen score margin on seen validation data
+\State \textbf{Inference:} $\hat y=\arg\max_c\,(s_c(\mathbf{x})+\gamma\mathbb{1}[c\in\mathcal{Y}^u])$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental setup}
+\paragraph{Data.} Seen: OASIS-3 \cite{lamontagne2019} CN (\textbf{XX}) and AD (\textbf{XX}) patients, one baseline
+scan each. Unseen: NIFD bvFTD (\textbf{XX}); NIFD controls (\textbf{XX}), half reference and half test.
+\paragraph{Protocol.} OASIS-3 seen patients are split 60/20/20 (train/validation/test, stratified, patient level).
+The test set contains held-out OASIS-3 CN/AD, NIFD test controls and all bvFTD patients. Every experiment is
+repeated with 5 random splits; we report mean $\pm$ standard deviation.
+\paragraph{Training.} AdamW, learning rate $10^{-3}$, weight decay $10^{-3}$, batch 64, up to 300 epochs,
+patience 30, dropout 0.3.
+\paragraph{Metrics.} Accuracy, macro precision/recall/F1, per-class accuracy, and the standard GZSL measures
+\cite{xian2019}: seen accuracy $S$ (mean per-class accuracy over $\mathcal{Y}^s$), unseen accuracy $U$, harmonic mean
+$H=2SU/(S+U)$, the area under the seen--unseen curve (AUSUC) \cite{chao2016}, and the AUROC of the unseen-vs-seen score.
+\paragraph{Baselines.} DAP \cite{lampert2014}, ESZSL \cite{romera2015}, SAE \cite{kodirov2017} and ALE \cite{akata2016},
+all with the same features, splits and calibration. We also report a no-learning rule (measured atrophy attributes
+only) and a supervised upper bound trained \emph{with} bvFTD labels.
+
+\section{Results}
+\begin{table}[h]\centering\small
+\caption{Generalised zero-shot results on MRI (mean $\pm$ s.d., 5 splits). Replace XX with your results.}\label{tab:zsl}
+\begin{tabular}{lcccccc}\toprule
+Method & Acc & Macro-F1 & $S$ & $U$ & $H$ & AUSUC\\\midrule
+DAP \cite{lampert2014} & XX & XX & XX & XX & XX & XX\\
+ESZSL \cite{romera2015} & XX & XX & XX & XX & XX & XX\\
+SAE \cite{kodirov2017} & XX & XX & XX & XX & XX & XX\\
+ALE \cite{akata2016} & XX & XX & XX & XX & XX & XX\\
+Measured attributes only & XX & XX & XX & XX & XX & XX\\
+\textbf{CSPA-ZSL (ours)} & XX & XX & XX & XX & XX & XX\\\midrule
+Supervised upper bound & XX & XX & XX & XX & XX & --\\\bottomrule
+\end{tabular}\end{table}
+
+\subsection{Ablation study}\label{sec:abl}
+\begin{table}[h]\centering\small
+\caption{Ablation of CSPA-ZSL components (MRI).}\label{tab:abl}
+\begin{tabular}{lcccc}\toprule
+Variant & Macro-F1 & $S$ & $U$ & $H$\\\midrule
+Full CSPA-ZSL & XX & XX & XX & XX\\
+w/o prototype alignment loss & XX & XX & XX & XX\\
+w/o ranking loss & XX & XX & XX & XX\\
+w/o attribute loss & XX & XX & XX & XX\\
+w/o unseen prototypes as negatives & XX & XX & XX & XX\\
+class-level attributes only & XX & XX & XX & XX\\
+w/o measured imaging attributes & XX & XX & XX & XX\\
+w/o linear skip path & XX & XX & XX & XX\\
+w/o W-score harmonisation & XX & XX & XX & XX\\
+w/o calibration ($\gamma=0$) & XX & XX & XX & XX\\\bottomrule
+\end{tabular}\end{table}
+
+\noindent\textit{Write 1--2 sentences per row explaining what removing that part does. If a component does not help
+on the real data, say so honestly; that is still a valid finding.}
+
+\subsection{Robustness to the attribute matrix}
+Adding uniform noise of $\pm0.1$ and $\pm0.2$ to all prototype values changes $H$ from \textbf{XX} to \textbf{XX}
+and \textbf{XX}, showing that the method does not depend on the exact literature values.
+
+\subsection{Speech branch}
+The speech branch uses the Phase-1 speech fusion embedding (DistilHuBERT \cite{chang2022} + Whisper/MiniLM) with
+class-level attribute supervision. On ADReSSo (5-fold CV) its seen-class accuracy is \textbf{XX}. Zero-shot
+evaluation used \textbf{[MCI recordings from the DementiaBank Pitt corpus \cite{becker1994} / bvFTD recordings]}:
+$U=$\textbf{XX}, $H=$\textbf{XX}.
+
+\subsection{Psychosis attribute}
+The predicted psychosis attribute differs between bvFTD and CN (Mann--Whitney $p=$\textbf{XX}) and between bvFTD
+and AD ($p=$\textbf{XX}). Where NPI-Q psychosis labels exist, the predicted attribute agrees with them with an
+AUROC of \textbf{XX}.
+
+\section{Discussion and limitations}
+\begin{itemize}
+\item \textbf{What the model can and cannot learn.} Behavioural attributes that are almost absent in CN and AD
+(disinhibition, personality change) cannot be learned from seen classes alone; bvFTD is recognised mainly through
+the measured frontal, insular and anterior temporal atrophy. Report the predicted attribute profile (Figure) and discuss it.
+\item \textbf{Single unseen class.} With one unseen class, conventional ZSL is trivial; we therefore report GZSL only.
+\item \textbf{Cross-site test set.} bvFTD patients come from a different cohort; W-scores and the inclusion of
+NIFD controls in the test set check that the model does not simply detect the site.
+\item \textbf{Literature-based prototypes} are priors, not measured values; the robustness test addresses this partly.
+\item \textbf{No public bvFTD speech data}, so the speech branch is evaluated zero-shot on a different unseen class.
+\item The MRI and speech cohorts contain different people, so Phase-4 fusion cannot use truly paired data.
+\end{itemize}
